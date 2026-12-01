@@ -1002,8 +1002,9 @@ button { font: inherit; color: inherit; }
           <small class="error" id="payNameErr" role="alert"></small>
         </div>
         <div class="field">
-          <label for="payCpf">CPF</label>
-          <input id="payCpf" name="cpf" type="text" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="000.000.000-00" required>
+          <label for="payCpf">CPF do titular do pagamento</label>
+          <input id="payCpf" name="cpf" type="text" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="000.000.000-00" aria-describedby="payCpfHint" required>
+          <small id="payCpfHint">Digite os 11 números do CPF. Ele será enviado à MisticPay para identificar o pagador.</small>
           <small class="error" id="payCpfErr" role="alert"></small>
         </div>
         <div class="field">
@@ -1149,10 +1150,8 @@ button { font: inherit; color: inherit; }
       suporte: 'Ola, preciso de suporte com meu IPTV',
       duvidas: 'Ola, tenho uma duvida sobre os planos de IPTV',
       teste: 'Ola, quero fazer um teste do IPTV',
-      // Mensagem de cada plano: "Ola, quero assinar este plano da Scorpion Play" + indicacao do plano
-      assinar: function (planName, userName, planAmount) {
-        var price = planAmount ? ' - R$ ' + Number(planAmount).toFixed(2).replace('.', ',') : '';
-        return 'Ola, quero assinar este plano da Scorpion Play: ' + planName + price;
+      assinar: function (planName) {
+        return 'Ola, quero assinar o plano ' + planName + ' do IPTV';
       }
     },
 
@@ -1165,7 +1164,7 @@ button { font: inherit; color: inherit; }
 
     // A Edge Function do Supabase faz a chamada segura à MisticPay.
     // Nunca coloque MISTIC_CLIENT_SECRET neste arquivo.
-    misticFunctionUrl: 'https://plgbxadtnfomfywkanwp.supabase.co/functions/v1/mistic-checkout',
+    misticFunctionUrl: 'https://plgbxadtnfomfywkanwp.supabase.co/functions/v1/criar-pagamento',
 
     // Mantido apenas para compatibilidade com links antigos; não é usado ao assinar.
     checkoutUrl: null,
@@ -1195,11 +1194,11 @@ button { font: inherit; color: inherit; }
     return 'https://wa.me/' + cfg.whatsapp + '?text=' + encodeURIComponent(text);
   };
 
-  IPTV.checkoutLink = function (planKey, userName) {
+  IPTV.checkoutLink = function (planKey) {
     var cfg = IPTV.config;
-    var plan = cfg.plans[planKey];
     if (cfg.checkoutUrl) return cfg.checkoutUrl.replace('{plan}', encodeURIComponent(planKey));
-    return IPTV.waLink('assinar', plan ? plan.name : planKey, userName, plan ? plan.amount : null);
+    // Nunca encaminha a assinatura para o WhatsApp: o checkout é feito no próprio site.
+    return '#planos';
   };
 
   /* ---------- Supabase (banco de dados + login) ---------- */
@@ -1599,7 +1598,6 @@ button { font: inherit; color: inherit; }
   }
 
   function closeModal() {
-    clearTimeout(showSuccess.timer);
     modal.hidden = true;
     document.body.classList.remove('modal-open');
     if (opener && opener.focus) opener.focus();
@@ -1638,19 +1636,9 @@ button { font: inherit; color: inherit; }
     var planKey = IPTV.store.get(C.storage.plan, null);
     var cont = $('#continueBtn');
     if (planKey && C.plans[planKey]) {
-      var link = IPTV.checkoutLink(planKey, user && user.name);
-      cont.href = link;
-      cont.removeAttribute('target');
-      cont.textContent = 'Ir para o WhatsApp: plano ' + C.plans[planKey].name;
+      cont.href = IPTV.checkoutLink(planKey);
+      cont.textContent = 'Continuar: plano ' + C.plans[planKey].name;
       cont.hidden = false;
-      $('#successText').textContent = text + ' Redirecionando para o WhatsApp para finalizar o plano ' + C.plans[planKey].name + '...';
-      cont.onclick = function () { IPTV.store.remove(C.storage.plan); };
-      clearTimeout(showSuccess.timer);
-      showSuccess.timer = setTimeout(function () {
-        if (modal.hidden || $('#authSuccess').hidden) return;
-        IPTV.store.remove(C.storage.plan);
-        window.location.href = link;
-      }, 2500);
     } else {
       cont.hidden = true;
     }
@@ -1903,7 +1891,7 @@ button { font: inherit; color: inherit; }
         headers: {
           'Content-Type': 'application/json',
           'apikey': IPTV.config.supabase.anonKey,
-          
+          'Authorization': 'Bearer ' + IPTV.config.supabase.anonKey
         },
         body: JSON.stringify({ name: name, cpf: cpf, email: email, phone: phone, plan: selectedPaymentPlan })
       }).then(function (res) {
@@ -1947,13 +1935,7 @@ button { font: inherit; color: inherit; }
     subscribe: function (planKey, from) {
       if (!C.plans[planKey]) return;
       IPTV.store.set(C.storage.plan, planKey);
-      var user = Session.get();
-      if (user) {
-        IPTV.store.remove(C.storage.plan);
-        window.location.href = IPTV.checkoutLink(planKey, user.name);
-        return;
-      }
-      openModal('register', from);
+      openPaymentModal(planKey);
     },
     currentUser: Session.get
   };
